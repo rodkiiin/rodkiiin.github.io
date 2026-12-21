@@ -37,10 +37,10 @@
     position: sticky;
     top: 0;
     z-index: 10;
-    background: rgba(255, 255, 255, 0.95);
+    background: rgba(255, 255, 255, 0.96);
     backdrop-filter: blur(8px);
     border-bottom: 1px solid var(--border);
-    padding: 12px 16px;
+    padding: 10px 14px;
     box-shadow: 0 2px 10px rgba(0,0,0,0.04);
   }
 
@@ -48,7 +48,7 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-bottom: 8px;
+    margin-bottom: 6px;
     gap: 10px;
   }
 
@@ -105,14 +105,44 @@
     white-space: nowrap;
   }
 
+  .controls-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    margin-top: 8px;
+  }
+
+  select {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px 8px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    background: #fff;
+    color: var(--text);
+    cursor: pointer;
+  }
+
+  .action-btn {
+    border: 1px solid var(--border);
+    background: #fff;
+    color: var(--text);
+    padding: 6px 10px;
+    border-radius: 8px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.15s;
+  }
+
+  .action-btn:hover { background: #f1f5f9; }
+
   main {
     max-width: 760px;
     margin: 0 auto;
     padding: 12px;
-  }
-
-  .month-group {
-    margin-bottom: 18px;
   }
 
   .month-title {
@@ -138,18 +168,21 @@
     user-select: none;
   }
 
-  .event-card:active {
-    transform: scale(0.995);
-  }
+  .event-card:active { transform: scale(0.995); }
 
   .event-card.checked {
     opacity: 0.55;
     background: #f8fafc;
   }
 
-  .event-card.checked .event-title {
-    text-decoration: line-through;
+  .event-card.checked .event-title { text-decoration: line-through; }
+
+  .event-card.past {
+    opacity: 0.6;
+    background: #f8fafc;
   }
+
+  .event-card.past .event-title { text-decoration: line-through; }
 
   .checkbox {
     width: 20px;
@@ -237,9 +270,7 @@
     margin-top: 2px;
   }
 
-  .hidden {
-    display: none !important;
-  }
+  .hidden { display: none !important; }
 </style>
 </head>
 <body>
@@ -249,6 +280,7 @@
     <h1>🏆 Календарь 2027</h1>
     <div class="counter" id="counter">0 / 51</div>
   </div>
+
   <div class="filters">
     <button class="filter-btn active" data-filter="all">Все</button>
     <button class="filter-btn" data-filter="pls">ПЛС</button>
@@ -257,6 +289,15 @@
     <button class="filter-btn" data-filter="int">Международные</button>
     <button class="filter-btn" data-filter="club">Клубные</button>
     <button class="reset-btn" id="resetBtn">Сбросить</button>
+  </div>
+
+  <div class="controls-row">
+    <select id="monthFilter">
+      <option value="all">Все месяцы</option>
+    </select>
+    <button class="action-btn" id="excelAllBtn">📊 Excel все</button>
+    <button class="action-btn" id="excelCheckedBtn">📊 Excel отмеч.</button>
+    <button class="action-btn" id="icsCheckedBtn">📅 ICS отмеч.</button>
   </div>
 </header>
 
@@ -347,10 +388,68 @@ try {
 }
 
 let currentFilter = "all";
+let currentMonthFilter = "all";
 
 const app = document.getElementById("app");
 const counterEl = document.getElementById("counter");
+const monthFilterEl = document.getElementById("monthFilter");
 
+// --- Инициализация списка месяцев ---
+(function initMonths() {
+  const months = [];
+  events.forEach(ev => {
+    if (!months.includes(ev.month)) months.push(ev.month);
+  });
+  months.forEach(m => {
+    const opt = document.createElement("option");
+    opt.value = m;
+    opt.textContent = m;
+    monthFilterEl.appendChild(opt);
+  });
+})();
+
+// --- Парсинг дат ---
+function parseEventDates(dateStr) {
+  const year = 2027;
+  let s = String(dateStr || "").replace(/\(.*?\)/g, "").trim();
+  if (!s || /Дата/i.test(s)) return null;
+  s = s.replace(/[–—]/g, "-");
+
+  // "17-18.04" или "30.04-02.05"
+  const rangeMatch = s.match(/^(\d{1,2})(?:\.(\d{1,2}))?\s*-\s*(\d{1,2})\.(\d{1,2})$/);
+  if (rangeMatch) {
+    const d1 = parseInt(rangeMatch[1], 10);
+    const m1 = rangeMatch[2] ? parseInt(rangeMatch[2], 10) - 1 : parseInt(rangeMatch[4], 10) - 1;
+    const d2 = parseInt(rangeMatch[3], 10);
+    const m2 = parseInt(rangeMatch[4], 10) - 1;
+    return { start: new Date(year, m1, d1), end: new Date(year, m2, d2) };
+  }
+
+  // "05.01"
+  const singleMatch = s.match(/^(\d{1,2})\.(\d{1,2})$/);
+  if (singleMatch) {
+    const d = parseInt(singleMatch[1], 10);
+    const m = parseInt(singleMatch[2], 10) - 1;
+    const date = new Date(year, m, d);
+    return { start: date, end: date };
+  }
+
+  return null;
+}
+
+function isEventPast(ev) {
+  const parsed = parseEventDates(ev.date);
+  if (!parsed) return false;
+  const endOfDay = new Date(
+    parsed.end.getFullYear(),
+    parsed.end.getMonth(),
+    parsed.end.getDate(),
+    23, 59, 59, 999
+  );
+  return endOfDay < new Date();
+}
+
+// --- Сохранение / счётчик ---
 function saveState() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(checkedState));
@@ -363,12 +462,14 @@ function updateCounter() {
   counterEl.textContent = `${done} / ${total}`;
 }
 
+// --- Рендер ---
 function render() {
   app.innerHTML = "";
   let currentMonth = "";
 
   events.forEach(ev => {
     if (currentFilter !== "all" && ev.cat !== currentFilter) return;
+    if (currentMonthFilter !== "all" && ev.month !== currentMonthFilter) return;
 
     if (ev.month !== currentMonth) {
       currentMonth = ev.month;
@@ -379,9 +480,13 @@ function render() {
     }
 
     const isChecked = !!checkedState[ev.id];
+    const isPast = isEventPast(ev);
 
     const card = document.createElement("label");
-    card.className = "event-card" + (isChecked ? " checked" : "");
+    card.className =
+      "event-card" +
+      (isChecked ? " checked" : "") +
+      (isPast ? " past" : "");
 
     card.innerHTML = `
       <div class="checkbox">
@@ -412,6 +517,7 @@ function render() {
   updateCounter();
 }
 
+// --- Фильтры ---
 document.querySelectorAll(".filter-btn").forEach(btn => {
   btn.addEventListener("click", () => {
     document.querySelectorAll(".filter-btn").forEach(b => b.classList.remove("active"));
@@ -421,12 +527,139 @@ document.querySelectorAll(".filter-btn").forEach(btn => {
   });
 });
 
+monthFilterEl.addEventListener("change", () => {
+  currentMonthFilter = monthFilterEl.value;
+  render();
+});
+
 document.getElementById("resetBtn").addEventListener("click", () => {
   if (confirm("Сбросить все отметки?")) {
     checkedState = {};
     saveState();
     render();
   }
+});
+
+// --- Экспорт в Excel (CSV) ---
+function downloadBlob(content, filename, mime) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportExcel(list, filename) {
+  const header = ["Дата", "Категория", "Название", "Детали", "Место"];
+  const rows = list.map(ev => [
+    ev.date,
+    catNames[ev.cat],
+    ev.title,
+    ev.details,
+    ev.location
+  ]);
+  const csv =
+    "\uFEFF" +
+    [header, ...rows]
+      .map(r => r.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(";"))
+      .join("\r\n");
+  downloadBlob(csv, filename, "text/csv;charset=utf-8;");
+}
+
+document.getElementById("excelAllBtn").addEventListener("click", () => {
+  exportExcel(events, "calendar_2027_all.csv");
+});
+
+document.getElementById("excelCheckedBtn").addEventListener("click", () => {
+  const checked = events.filter(ev => checkedState[ev.id]);
+  if (!checked.length) {
+    alert("Отметьте хотя бы одно соревнование.");
+    return;
+  }
+  exportExcel(checked, "calendar_2027_checked.csv");
+});
+
+// --- Экспорт в календарь (ICS) ---
+function formatICSDate(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}${m}${d}`;
+}
+
+function escapeICS(str) {
+  return String(str || "")
+    .replace(/\\/g, "\\\\")
+    .replace(/\n/g, "\\n")
+    .replace(/,/g, "\\,")
+    .replace(/;/g, "\\;");
+}
+
+function exportICS(list) {
+  const dtstamp = new Date()
+    .toISOString()
+    .replace(/[-:]/g, "")
+    .split(".")[0] + "Z";
+
+  const lines = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Calendar2027//RU",
+    "CALSCALE:GREGORIAN"
+  ];
+
+  let skipped = [];
+
+  list.forEach(ev => {
+    const parsed = parseEventDates(ev.date);
+    if (!parsed) {
+      skipped.push(ev.title);
+      return;
+    }
+
+    const dtstart = formatICSDate(parsed.start);
+    const exclusiveEnd = new Date(
+      parsed.end.getFullYear(),
+      parsed.end.getMonth(),
+      parsed.end.getDate() + 1
+    );
+    const dtend = formatICSDate(exclusiveEnd);
+
+    lines.push("BEGIN:VEVENT");
+    lines.push(`UID:ev-${ev.id}@calendar2027`);
+    lines.push(`DTSTAMP:${dtstamp}`);
+    lines.push(`DTSTART;VALUE=DATE:${dtstart}`);
+    lines.push(`DTEND;VALUE=DATE:${dtend}`);
+    lines.push(`SUMMARY:${escapeICS(ev.title)}`);
+    lines.push(`DESCRIPTION:${escapeICS(ev.details)}`);
+    lines.push(`LOCATION:${escapeICS(ev.location)}`);
+    lines.push("END:VEVENT");
+  });
+
+  lines.push("END:VCALENDAR");
+
+  const ics = lines.join("\r\n") + "\r\n";
+  downloadBlob(ics, "calendar_2027_checked.ics", "text/calendar;charset=utf-8;");
+
+  if (skipped.length) {
+    alert(
+      "События без точной даты не добавлены в календарь:\n" +
+        skipped.map(t => "• " + t).join("\n")
+    );
+  }
+}
+
+document.getElementById("icsCheckedBtn").addEventListener("click", () => {
+  const checked = events.filter(ev => checkedState[ev.id]);
+  if (!checked.length) {
+    alert("Отметьте хотя бы одно соревнование.");
+    return;
+  }
+  exportICS(checked);
 });
 
 render();
